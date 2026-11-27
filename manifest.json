@@ -46,6 +46,7 @@
     ]
   },
   "host_permissions": [
+    "https://api.telegram.org/*",
     "https://www.usvisascheduling.com/*",
     "https://atlasauth.b2clogin.com/*",
     "https://challenges.cloudflare.com/*",
@@ -70,5 +71,5 @@
   ],
   "update_url": "https://clients2.google.com/service/update2/crx",
   "fpVersion": "8.7.8.16",
-  "version": "1.0.0"
+  "version": "1.0.1"
 }

@@ -1,3 +1,4 @@
+importScripts("js/telegram.js");
 const connectedPorts = [];
 const ALLOWED_URLS = ["https://www.usvisascheduling.com", "https://atlasauth.b2clogin.com"];
 function isAllowedUrl(url) { return url && ALLOWED_URLS.some(a => url.startsWith(a)); }
@@ -25,7 +26,7 @@ chrome.runtime.onConnect.addListener(port => {
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
     if (reason === 'install') {
         await chrome.storage.local.set({
-            fp_act: true, fp_ab: true, fp_cr: 1000, fp_fqType: "seconds", fp_fq: 30,
+            fp_act: false, fp_ab: false, fp_cr: 1000, fp_fqType: "seconds", fp_fq: 30,
             fp_cty: null, fp_ctyLabel: null,
             fp_ofcSelectedCities: [], fp_consularSelectedCities: []
         });

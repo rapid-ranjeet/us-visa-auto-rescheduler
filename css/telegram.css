@@ -1,0 +1,11 @@
+.telegram-settings { margin: 12px 18px; padding: 14px; border: 1px solid #43516b; border-radius: 10px; background: #111a2c; color: #eef2f9; }
+.telegram-settings h2 { font-size: 14px; font-weight: 600; margin: 0 0 8px; }
+.telegram-settings p { font-size: 12px; line-height: 1.5; color: #aab7cc; margin: 8px 0; overflow-wrap: anywhere; }
+.telegram-settings label { display: block; font-size: 13px; margin: 10px 0 5px; }
+.telegram-settings input:not([type="checkbox"]) { display: block; width: 100%; min-width: 0; padding: 9px; border: 1px solid #43516b; border-radius: 6px; background: #182339; color: #eef2f9; font-size: 13px; }
+.telegram-settings .telegram-enable { display: flex; gap: 8px; align-items: center; }
+.telegram-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.telegram-actions button { flex: 1; padding: 9px; border: 1px solid #739fff; border-radius: 6px; background: #182339; color: #eef2f9; font-size: 13px; cursor: pointer; }
+.telegram-actions button:hover { background: #263957; }
+.telegram-actions button:disabled { opacity: .6; cursor: wait; }
+.telegram-settings :focus-visible { outline: 2px solid #8ab0ff; outline-offset: 2px; }

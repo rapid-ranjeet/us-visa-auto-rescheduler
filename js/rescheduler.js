@@ -54,7 +54,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>
   .swal2-input:focus { border-color: #5B8CFF !important; box-shadow: 0 0 0 3px rgba(91,140,255,.18) !important; outline: none !important; }
   .swal2-input::placeholder { color: #5A667E !important; }
   .swal2-label { color: #8A97AE !important; font-size: .82rem !important; font-weight: 500 !important; }
-  .swal2-select { width: auto-vip-vip !important; color: #EEF2F9 !important; background-color: #182339 !important; border-radius: 8px !important; border-color: #233049 !important; }
+  .swal2-select { width: auto !important; color: #EEF2F9 !important; background-color: #182339 !important; border-radius: 8px !important; border-color: #233049 !important; }
   .swal2-validation-message { background: rgba(242,109,109,.12) !important; color: #F26D6D !important; border-radius: 8px !important; font-size: .85rem !important; }
   .swal2-icon { border-width: .2em !important; }
   .swal2-success [class^=swal2-success-line] { background-color: #3FCF8E !important; }
@@ -420,8 +420,6 @@ async function initializeSchedulingPage() {
                 await chrome.storage.local.set({
                     fp_ad: i.toISOString().split("T")[0]
                 }), await chrome.storage.local.set({
-                    fp_en: i.toISOString().split("T")[0]
-                }), await chrome.storage.local.set({
                     dateSelectionInProgress: !1
                 }), toast("FalconPath Visa Assistant - Appointment confirmed successfully")
                 // Phase 2: DOM-booking path also reports to the local controller
@@ -460,8 +458,6 @@ async function initializeSchedulingPage() {
                 }) => e);
             u || p || await chrome.storage.local.set({
                 fp_st: new Date().toISOString().split("T")[0],
-                fp_en: l.getFullYear() + "-" + (l.getMonth() + 1 + "").padStart(2, 0) + "-" + (l.getDate() + "").padStart(2, 0)
-            }), p && new Date(p) > l && await chrome.storage.local.set({
                 fp_en: l.getFullYear() + "-" + (l.getMonth() + 1 + "").padStart(2, 0) + "-" + (l.getDate() + "").padStart(2, 0)
             });
             // ── Smart home-page navigation ──────────────────────────────────────
@@ -803,8 +799,9 @@ async function checkConsularCityDates(e, t) {
                     // ── Direct API booking (primary) ──
                     let directBooked_c = false;
                     try {
-                        const slots_c = await fetchTimeSlots(e, I, t);
+                        const slots_c = await fetchTimeSlots(e, I, t, dateStr_c);
                         if (slots_c && slots_c.length > 0) {
+                            notifySlotEvent("FOUND", e, dateStr_c, slots_c);
                             const res_c = await proceedWithDirectBooking(e, dateStr_c, slots_c, t);
                             if (res_c.success) {
                                 directBooked_c = true;
@@ -961,8 +958,9 @@ async function checkOFCCityDates(e, t) {
                     // ── Direct API booking (primary — uses consular endpoint; OFC endpoint TBD) ──
                     let directBooked_o = false;
                     try {
-                        const slots_o = await fetchTimeSlots(e, C, t);
+                        const slots_o = await fetchTimeSlots(e, C, t, dateStr_o);
                         if (slots_o && slots_o.length > 0) {
+                            notifySlotEvent("FOUND", e, dateStr_o, slots_o);
                             const res_o = await proceedWithDirectBooking(e, dateStr_o, slots_o, t);
                             if (res_o.success) {
                                 directBooked_o = true;
@@ -1889,10 +1887,47 @@ function initCFPageWatcher() {
 // response, bypassing the fragile DOM submit button. Falls back to
 // DOM-click approach if the API call fails.
 
+async function notifySlotEvent(kind, pageData, date, slots) {
+    try {
+        const config = await chrome.storage.local.get(["fp_st", "fp_en"]);
+        await chrome.runtime.sendMessage({ action: "telegramEvent", event: {
+            kind, date, location: pageData.cityName || "Unknown location",
+            appointmentType: window.location.href.includes("/ofc-schedule") ? "OFC / Biometrics" : "Consular / Interview",
+            times: [...new Set(slots.map(slot => slot.StartTime || slot.Time || "Time not provided"))].sort(),
+            range: `${config.fp_st} to ${config.fp_en}`, source: "US visa scheduling portal"
+        } });
+    } catch { /* Notification failures must not interrupt slot selection. */ }
+}
+
+function isDateInRange(date, start, end) {
+    const valid = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
+        && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+    return valid(date) && valid(start) && valid(end) && start <= end && date >= start && date <= end;
+}
+
+async function assertBookingDate(dateStr, checkCalendar = false) {
+    const config = await chrome.storage.local.get(["fp_st", "fp_en", "fp_act", "preferredDateString"]);
+    if (!config.fp_act) throw new Error("Booking blocked: scanner is stopped");
+    if (!isDateInRange(dateStr, config.fp_st, config.fp_en)) {
+        throw new Error("Booking blocked: date is outside the selected range or the range is invalid");
+    }
+    if (checkCalendar) {
+        const selected = document.querySelector("td.ui-datepicker-current-day[data-month][data-year] a[data-date]");
+        const cell = selected?.closest("td");
+        const actual = cell && `${cell.getAttribute("data-year")}-${String(Number(cell.getAttribute("data-month")) + 1).padStart(2, "0")}-${String(selected.getAttribute("data-date")).padStart(2, "0")}`;
+        if (actual !== dateStr || config.preferredDateString !== dateStr) {
+            throw new Error("Booking blocked: calendar selection does not match the requested date");
+        }
+    }
+}
+
 async function proceedWithDirectBooking(pageData, dateStr, slots, cookieMonitor) {
     try {
-        const { latestTimeSlotsToken: token } = await chrome.storage.local.get(["latestTimeSlotsToken"]);
+        const { fp_ab: autoBook } = await chrome.storage.local.get("fp_ab");
+        if (!autoBook) return { success: false, error: "Manual confirmation required" };
+        const token = slots.bookingToken;
         if (!token) throw new Error("No booking token — time slots must be fetched first");
+        if (slots.bookingDate !== dateStr || slots.postId !== pageData.postId) throw new Error("Booking blocked: time slots belong to a different date or location");
 
         // FIX Bug #17: Sort by StartTime and pick earliest, not random
         const sortedSlots = [...slots].sort((a, b) => (a.StartTime || "").localeCompare(b.StartTime || ""));
@@ -1927,6 +1962,9 @@ async function proceedWithDirectBooking(pageData, dateStr, slots, cookieMonitor)
         const bookingUrl = `https://www.usvisascheduling.com/en-US/custom-actions/?route=${_bookingRoute}&appd=${cleanContactId}&cacheString=${cacheString}`;
         console.log(`[FalconPath] Booking via: ${_bookingAction}-${_bookingType} (reschedule=${_bookingIsReschedule}, OFC=${_bookingIsOFC})`);
 
+        await assertBookingDate(dateStr);
+        const current = await chrome.storage.local.get("fp_ab");
+        if (!current.fp_ab) return { success: false, error: "Manual confirmation required" };
         const response = await fetch(bookingUrl, {
             method: "POST",
             headers: {
@@ -1944,6 +1982,7 @@ async function proceedWithDirectBooking(pageData, dateStr, slots, cookieMonitor)
         if (data.HasError) throw new Error(data.ErrorString || data.LocalizedGenericErrorMessage || "Booking API error");
 
         const timeLabel = slot.StartTime || slot.Time || ("Slot #" + slot.Num);
+        notifySlotEvent("BOOKED", pageData, dateStr, [slot]);
         await toast("Appointment booked via API! Time: " + timeLabel, "#3FCF8E");
         // Phase 2: notify local controller (Telegram bot relays it) — fire and forget
         try {
@@ -1965,7 +2004,7 @@ async function proceedWithDirectBooking(pageData, dateStr, slots, cookieMonitor)
     }
 }
 
-async function fetchTimeSlots(e, t, a) {
+async function fetchTimeSlots(e, t, a, dateStr) {
     try {
         let r = [e.primaryId];
         try {
@@ -2003,7 +2042,13 @@ async function fetchTimeSlots(e, t, a) {
             });
         if (!c.ok) throw Error(`HTTP error! status: ${c.status}`);
         let d = await c.json();
-        if (d && d.Token) await chrome.storage.local.set({ latestTimeSlotsToken: d.Token, latestTimeSlotsTokenAt: Date.now() });
+        // Keep the token with its own response, never reuse a token from another date/tab.
+        if (Array.isArray(d.ScheduleEntries)) {
+            d.ScheduleEntries.bookingToken = d.Token;
+            d.ScheduleEntries.scheduleDayId = t;
+            d.ScheduleEntries.postId = e.postId;
+            d.ScheduleEntries.bookingDate = dateStr;
+        }
         return d.ScheduleEntries
     } catch (u) {
         return console.error("Error fetching time slots:", u), null
@@ -2029,11 +2074,12 @@ async function getCheckFrequencyMs() {
 async function selectDates(e) {
     try {
         let t = new Date(e),
-            a = t.getMonth(),
-            r = t.getFullYear(),
-            o = t.getDate(),
+            a = t.getUTCMonth(),
+            r = t.getUTCFullYear(),
+            o = t.getUTCDate(),
             n = Date.now(),
             i, l;
+        await assertBookingDate(t.toISOString().slice(0, 10));
         for (; Date.now() - n < 12e4 && (i = document.querySelector(".ui-datepicker-month"), l = document.querySelector(".ui-datepicker-year"), !i || !l);) Date.now(), await new Promise(e => setTimeout(e, 200));
         if (!i || !l) throw Error("Calendar selectors not found after waiting 120 seconds");
         document.querySelector(".ui-datepicker-year").value = r.toString(), document.querySelector(".ui-datepicker-year").dispatchEvent(new Event("change", {
@@ -2044,14 +2090,19 @@ async function selectDates(e) {
         let s = Date.now(),
             c = null;
         for (; Date.now() - s < 12e4;) {
-            let d = [`td.greenday[data-month="${a}"][data-year="${r}"] a[data-date="${o}"]`, `td[data-month="${a}"][data-year="${r}"] a[data-date="${o}"]`, `td.greenday a[data-date="${o}"]`];
+            let d = [`td.greenday[data-month="${a}"][data-year="${r}"] a[data-date="${o}"]`, `td[data-month="${a}"][data-year="${r}"] a[data-date="${o}"]`];
             for (let u of d)
                 if (c = document.querySelector(u)) break;
             if (c) break;
             Date.now(), await new Promise(e => setTimeout(e, 200))
         }
         if (!c) throw Error(`Date cell not found for ${a + 1}/${o}/${r} after waiting 120 seconds`);
-        return c.click(), !0
+        await assertBookingDate(t.toISOString().slice(0, 10));
+        // Old radios can remain visible while the new date's times are loading.
+        document.querySelectorAll('#time_select input[type="radio"]').forEach(input => input.dataset.previousDateSlot = "true");
+        c.click();
+        preferredDate = t;
+        return true;
     } catch (p) {
         return console.error("Error selecting date:", p), console.error("Calendar state:", document.querySelector(".ui-datepicker-inline")?.outerHTML), await chrome.storage.local.set({
             dateSelectionInProgress: !1,
@@ -2062,10 +2113,12 @@ async function selectDates(e) {
 }
 async function selectTimes() {
     try {
+        const dateStr = preferredDate?.toISOString().slice(0, 10);
+        await assertBookingDate(dateStr, true);
         let slots = [],
             attempts = 0;
         while (!slots.length && attempts < 10) {
-            slots = [...document.querySelectorAll('#time_select input[type="radio"]')];
+            slots = [...document.querySelectorAll('#time_select input[type="radio"]:not([data-previous-date-slot]):not(:disabled)')];
             if (!slots.length) {
                 await new Promise(r => setTimeout(r, 500));
                 attempts++;
@@ -2077,6 +2130,10 @@ async function selectTimes() {
         const row = pick.closest("tr");
         const time = row?.querySelector("td:nth-child(2)")?.textContent.trim() || "Unknown time";
         const avail = pick.getAttribute("data-slots") || "Unknown slots";
+        const { preferredLocation: selectedLocation } = await chrome.storage.local.get("preferredLocation");
+        notifySlotEvent("FOUND", selectedLocation || {}, dateStr, slots.map(input => ({
+            StartTime: input.closest("tr")?.querySelector("td:nth-child(2)")?.textContent.trim()
+        })));
         pick.click();
         // ✅ FIX: Save selected time to storage so book() can read it
         await chrome.storage.local.set({
@@ -2090,17 +2147,20 @@ async function selectTimes() {
             const btn = document.getElementById("submitbtn");
             if (btn) {
                 if (btn.disabled) {
-                    btn.disabled = false;
-                    btn.style.opacity = "1";
+                    throw new Error("The portal is not ready to submit this slot. Try again once it is available.");
                 }
                 await book(); // book() now reads bookedTimeSlot from storage
+                await assertBookingDate(dateStr, true);
+                const config = await chrome.storage.local.get("fp_ab");
+                if (!config.fp_ab) throw new Error("Auto-book was disabled. Select the slot again to confirm manually.");
                 btn.click();
+                notifySlotEvent("SUBMITTED", selectedLocation || {}, dateStr, [{ StartTime: time }]);
                 await toast(`Booking submitted! Time: ${time}`);
             }
         } else {
             const res = await Swal.fire({
                 title: "Date and time found!",
-                html: `<p style="color:#5B8CFF;font-weight:600">Time: ${time}</p><p>Slots: ${avail}</p><p>Book now?</p>`,
+                html: `<p>Date: ${escapeHtml(dateStr)}</p><p>Location: ${escapeHtml(selectedLocation?.cityName || "Unknown")}</p><p>Time: ${escapeHtml(time)}</p><p>Slots: ${escapeHtml(avail)}</p><p>Book now?</p>`,
                 icon: "success",
                 showCancelButton: true,
                 confirmButtonText: "Book Now!",
@@ -2110,11 +2170,12 @@ async function selectTimes() {
                 const btn = document.getElementById("submitbtn");
                 if (btn) {
                     if (btn.disabled) {
-                        btn.disabled = false;
-                        btn.style.opacity = "1";
+                        throw new Error("The portal is not ready to submit this slot. Try again once it is available.");
                     }
                     await book();
+                    await assertBookingDate(dateStr, true);
                     btn.click();
+                    notifySlotEvent("SUBMITTED", selectedLocation || {}, dateStr, [{ StartTime: time }]);
                     await toast(`Booked! Time: ${time}`);
                 }
             } else {
@@ -2129,6 +2190,7 @@ async function selectTimes() {
         return true;
     } catch (e) {
         console.error("selectTimes error:", e);
+        toast(e.message || "Could not select the slot. Please try again.");
         await chrome.storage.local.set({
             dateSelectionInProgress: false,
             preferredDateString: null,
